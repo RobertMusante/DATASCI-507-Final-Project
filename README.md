@@ -12,7 +12,7 @@ women separately:
 3. **RQ3:** How much of an athlete's percentile can age, height, and weight explain
    together?
 
-The full write-up is in the final report (submitted separately as a PDF).
+The full write-up is in `report/report.pdf`.
 
 ## Repository contents
 
@@ -30,6 +30,7 @@ DATASCI-507-Final-Project/
 │   ├── rq2_by_workout_type.ipynb
 │   └── rq3_how_much_explained.ipynb
 ├── figures/                  Figures saved by the analysis notebooks
+├── report/                   Final report (PDF and LaTeX source)
 └── data/                     Created when the notebooks run (not in the repository)
 ```
 
