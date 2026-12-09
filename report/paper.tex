@@ -1,0 +1,428 @@
+\documentclass[conference]{IEEEtran}
+\usepackage{cite}
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{textcomp}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,calc}
+\usepackage{url}
+
+% Let figures fill more of a page so they stay next to their text
+\renewcommand{\topfraction}{0.9}
+\renewcommand{\dbltopfraction}{0.9}
+\renewcommand{\textfraction}{0.1}
+\renewcommand{\floatpagefraction}{0.8}
+\renewcommand{\dblfloatpagefraction}{0.8}
+\setcounter{topnumber}{3}
+\setcounter{dbltopnumber}{3}
+% Avoid single lines stranded at the top or bottom of a column
+\clubpenalty=10000
+\widowpenalty=10000
+
+\begin{document}
+
+\title{What Body Type Wins in CrossFit? Age, Height, and Weight in the CrossFit Open, 2017--2026}
+
+\author{\IEEEauthorblockN{Robert Musante}
+\IEEEauthorblockA{University of Michigan, Ann Arbor, MI, USA\\
+rmusante@umich.edu}}
+
+\maketitle
+
+\begin{abstract}
+The CrossFit Open draws hundreds of thousands of athletes of every age and size to one
+global leaderboard, yet it is unclear which body types perform best and how much body
+type matters. This project collected the full leaderboards for 2017--2026 (2.94 million
+athlete-years, i.e., one athlete in one year) from the public leaderboard API and kept the 845,362 athlete-years in which the athlete completed every workout as
+prescribed (``Rx'') and reported height and weight, converting ranks to percentiles so years could be
+compared. Grouped averages show that men peak
+at age 21--24 and women at 26--29, and that the best weight is 88~kg (195~lb) for men and 66~kg (145~lb) for
+women, with best-to-worst gaps of 27--37 percentile points for age and weight but only
+about 9--21 points for height. A zero-shot Hugging Face classifier labeled the 41 workouts as
+heavy lifting, gymnastics, or conditioning; the best weight was about 5--6~kg (10--15~lb) lighter
+on conditioning workouts, while age effects were nearly identical across types. A linear regression
+with squared terms, trained on 2017--2024, explained 12.6\% (men) and 6.3\% (women) of the
+variance in 2025--2026 percentiles and beat a mean baseline's absolute error by only 1.9
+and 0.9 points. Body type shapes average results, but most of what
+separates individual athletes lies elsewhere.
+\end{abstract}
+
+\begin{IEEEkeywords}
+CrossFit, sports analytics, anthropometrics, zero-shot classification, linear regression
+\end{IEEEkeywords}
+
+\section{Introduction}
+
+CrossFit is a fitness program and competitive sport whose workouts mix three kinds of
+exercise: weightlifting with barbells and dumbbells, gymnastics (bodyweight skills such as
+pull-ups, handstand push-ups, and muscle-ups, in which an athlete pulls from a hang to
+above a bar or rings), and conditioning (sustained, cardio-heavy work such as rowing,
+jumping rope, and burpees). Its largest event, the CrossFit Open, is an online competition
+held over three to five weeks each year. One new workout is released each week, named by
+year and week (for example, 26.1 is the first workout of 2026). Athletes anywhere complete
+it at a local gym or on video, and every score goes onto one global ranking, the
+\emph{leaderboard} \cite{cf_leaderboard}. Each workout can be done ``Rx'' (``as
+prescribed,'' with the official weights and movements) or ``scaled'' (an easier version
+with lighter weights or simpler movements); a scaled result always ranks below every Rx
+result, and men and women compete in separate divisions. Registration ranged from about 234,000 to
+359,000 athletes per year between 2019 and 2025 \cite{halpin2025}, so the leaderboard holds
+athletes of every age, height, and weight.
+
+Athletes and coaches often ask whether there is an ideal body for the sport, and whether
+it depends on the kind of workout. This project uses the full Open leaderboard to answer
+three research questions (RQs), for men and women separately:
+\begin{enumerate}
+\item \textbf{RQ1:} Which age, height, and weight have the highest average percentile?
+\item \textbf{RQ2:} Does the best body type change between heavy lifting, gymnastics, and
+conditioning workouts?
+\item \textbf{RQ3:} How much of an athlete's percentile can age, height, and weight
+explain together?
+\end{enumerate}
+
+\subsection{Related Work}
+
+Most CrossFit performance research uses small, carefully tested samples. Laboratory
+profiles of top-5\% Open athletes linked anthropometric variables to Open performance and
+pointed to an advantage for athletes with shorter limbs \cite{dhulst2024}. Pacing studies of
+the 2020 Open found that rep pace and consistency on gymnastics components best predicted
+workout results \cite{mangine2024}. Leaderboard-scale work is rarer. Mangine
+\emph{et~al.} built percentile norms for every 2011--2022 Open workout and found sex
+differences in 56 of 60 workouts, with workout design deciding which sex was ahead
+\cite{mangine2023norms}; they also found larger improvements for women on repeated
+workouts \cite{mangine2023repeat}, and past Open rankings were the most consistent
+predictor of later Open performance \cite{mangine2022}. An independent full-leaderboard
+analysis found that age was the strongest physical predictor and that height and weight
+explained very little of the variance in placement \cite{myles}. None of these maps the
+best age, height, and weight by sex and by workout type, or tests how well body
+measurements predict performance in later years, which is the gap this project fills.
+
+\section{Method}
+
+\subsection{Problem Formulation}
+
+For each athlete-year, the inputs are sex, age (years), height (cm), and weight (kg); for
+RQ2, the workout type is also an input. The output is a leaderboard percentile from 0
+(last) to 100 (first), either for one workout or averaged across a year's workouts
+(the \emph{overall percentile}). RQ1 and RQ2 estimate average percentiles by group, and
+RQ3 is a regression problem evaluated on held-out years.
+
+\subsection{Data Collection and Storage}
+
+The leaderboard pages behind games.crossfit.com are served as JSON by a public API
+\cite{cf_api}, 50 athletes per page. A Python collector built with \texttt{urllib}
+requested every page of the 2017--2026 Men's and Women's Rx leaderboards (ages 16--54;
+teens and athletes 55 and older compete in separate divisions), which also list athletes who
+scaled some workouts. Collection starts in 2017, the first year with height and weight. The
+collector requested all 58,790 pages, waiting one second between requests and saving each
+page so the run could resume. Each row holds the athlete's profile (age,
+height, weight, sex) and one result per workout (rank, score, whether it was done Rx or
+scaled, and whether it counted as a valid score). The pages were loaded with
+\texttt{sqlite3} into three tables: \texttt{athletes} (2,938,933 athlete-years, where an
+athlete-year is one athlete's entry in one year's Open, so a person who competed in three
+years counts three times), \texttt{scores} (12,451,825 workout results), and
+\texttt{workouts} (41 workouts with descriptions from the official workout pages
+\cite{cf_workouts}). Every leaderboard matched its reported total to within three athletes,
+and no athlete appeared twice.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+  box/.style={draw, rounded corners=2pt, align=center, font=\scriptsize,
+              minimum height=7mm, inner sep=2pt, text width=21mm},
+  hf/.style={box, fill=blue!12},
+  arr/.style={-{Stealth[length=1.6mm]}, thin}]
+\node[box] (api) {Leaderboard API\\(JSON, \texttt{urllib})};
+\node[box, right=4mm of api] (db) {SQLite database\\(\texttt{sqlite3})};
+\node[box, right=4mm of db] (clean) {Cleaning and\\percentiles (pandas)};
+\node[box, below=4mm of api] (pages) {Official workout\\descriptions};
+\node[hf, below=4mm of db] (hf) {Zero-shot labels\\(bart-large-mnli)};
+\node[box, below=9mm of pages] (rq1) {RQ1: best age,\\height, weight};
+\node[box, below=9mm of hf] (rq2) {RQ2: by workout\\type};
+\node[box, right=4mm of rq2] (rq3) {RQ3: regression,\\held-out years};
+\draw[arr] (api) -- (db);
+\draw[arr] (db) -- (clean);
+\draw[arr] (pages) -- (hf);
+\draw[arr] (hf) -- (db);
+\coordinate (bus) at ($(rq2.north)+(0,3.5mm)$);
+\draw (clean.south) -- (clean.south |- bus);
+\draw (rq1.north |- bus) -- (rq3.north |- bus);
+\draw[arr] (rq1.north |- bus) -- (rq1.north);
+\draw[arr] (bus) -- (rq2.north);
+\draw[arr] (rq3.north |- bus) -- (rq3.north);
+\end{tikzpicture}
+\caption{Pipeline from the data sources to the research questions. Workout labels from the
+Hugging Face model (shaded) are stored in the database and used for RQ2.}
+\label{fig:pipeline}
+\end{figure}
+
+\subsection{Cleaning and Percentiles}
+
+Cleaning used pandas. Heights and weights, self-reported in either inches and pounds or
+centimeters and kilograms, were converted to cm and kg. Athlete-years were kept only if
+every workout that year was completed Rx with a valid score, so that everyone compared did
+the same workouts under the same standards (1,387,998 remained), both height and weight were
+reported (854,501), and values fell in deliberately wide plausible ranges that remove only
+clear typing errors (age 1--110, height 90--250~cm or 35--98~in, weight 25--300~kg or
+55--661~lb), which removed 9,139.
+The final dataset has 845,362 athlete-years (596,435 men, 248,927 women) and 3,591,815
+workout results. Because leaderboard sizes differ by year, athletes were re-ranked among those kept and
+their ranks converted to percentiles within each year, division, and workout:
+\begin{equation}
+p = 100 \times \frac{n - r}{n - 1},
+\end{equation}
+where $r$ is the athlete's place (ties share the average place) and $n$ is the number of
+athletes. A percentile is thus the share of other athletes outranked.
+
+\subsection{Workout Labeling with a Zero-Shot Model}
+
+Each workout description was scored with the Hugging Face model
+\texttt{facebook/bart-large-mnli} \cite{hf_bart}, a BART model \cite{lewis2020} fine-tuned
+on natural language inference and used as a zero-shot classifier \cite{yin2019} through the
+\texttt{transformers} pipeline \cite{wolf2020}. A zero-shot classifier scores text against
+labels it was never trained on, so no hand-labeled workouts were needed. With
+\texttt{multi\_label=True}, the labels
+``heavy lifting,'' ``gymnastics,'' and ``conditioning'' each receive an independent score
+from 0 to 1, so mixed workouts can score high on several. To check the labels, I estimated
+the three scores for 10 representative workouts; the model's scores differed from mine by
+0.36 on average (correlation 0.31). The model rarely recognized CrossFit gymnastics terms:
+with a 0.5 cutoff, 34 workouts counted as heavy lifting, 38 as conditioning, and only 1 as
+gymnastics. Workout groups were therefore formed by rank: for each label, the 14 workouts
+(about a third of 41) with the highest score form that type's group, and groups may
+overlap.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=\textwidth]{figures/rq1_profiles.png}
+\caption{Average overall percentile by age, height, and weight for men and women
+(groups of 200+ athletes).}
+\label{fig:rq1}
+\end{figure*}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.9\textwidth]{figures/rq1_height_weight_heatmap.png}
+\caption{Average overall percentile by height and weight (5~cm (2~in) $\times$ 5~kg (11~lb) groups of
+200+ athletes). Darker cells have a higher average percentile; blank cells had fewer than 200 athletes.}
+\label{fig:heat}
+\end{figure*}
+
+\subsection{Analysis}
+
+\textbf{RQ1.} Athletes were grouped by single year of age, 2.5~cm (1~in) height groups, and 2.3~kg
+(5~lb) weight groups (imperial steps, since most athletes enter whole inches and pounds), and the average
+overall percentile was computed per group and sex with pandas \texttt{groupby}. Groups with
+fewer than 200 athletes were dropped. A height $\times$ weight heatmap used 5~cm (2~in) $\times$
+5~kg (11~lb) groups. Differences are reported in percentile points rather than $p$-values, since
+with this many athletes almost any difference is statistically significant.
+
+\textbf{RQ2.} For each workout type and sex, a scikit-learn \cite{pedregosa2011} linear
+regression predicted the workout percentile from age, height, and weight together. Slopes
+are scaled to steps an athlete can picture: 1 year, 5~cm (2~in), and 5~kg (11~lb). The RQ1 group averages
+were also recomputed for each workout type.
+
+\textbf{RQ3.} One linear regression per sex predicted the overall percentile from age,
+height, weight, and their squares:
+\begin{equation}
+\hat{p} = \beta_0 + \beta_1 a + \beta_2 a^2 + \beta_3 h + \beta_4 h^2 + \beta_5 w + \beta_6 w^2,
+\end{equation}
+where $\hat{p}$ is the predicted overall percentile, $a$ is age (years), $h$ is height (cm),
+$w$ is weight (kg), and $\beta_0, \dots, \beta_6$ are coefficients fit by least squares.
+The squared terms let the model capture a best middle value: when a squared term's
+coefficient is negative, the predicted percentile rises and then falls, peaking at
+$-\beta_1/(2\beta_2)$ for age (and likewise for height and weight). The model was trained on 2017--2024
+(723,450 athlete-years) and tested on 2025--2026 (121,912). It is evaluated by held-out
+$R^2$ and mean absolute error (MAE) in percentile points, each compared with a mean
+baseline that predicts the 2017--2024 average for everyone.
+
+\section{Results}
+
+Fig.~\ref{fig:pipeline} summarizes the pipeline, from the data sources to the three
+research questions.
+
+\subsection{RQ1: Best Age, Height, and Weight}
+
+Fig.~\ref{fig:rq1} and Table~\ref{tab:rq1} show the results. \textbf{Age} has the clearest
+effect. Men climb steeply to a peak at ages 21--24 years (best: an average percentile of 62.0 at
+age 21), then decline to an average percentile of 24.9 at age 54, a gap of 37.1 percentile
+points; women stay near their peak from about age 19 to 29 years, with the highest averages at
+26--29 (best: an average
+percentile of 56.0 at age 28) and decline more gently, a gap of 27.4 percentile points. \textbf{Weight} follows an inverted U about as
+strong as age: men are best at 88~kg (195~lb) and women at 66~kg (145~lb), and both fall off
+steeply for heavier athletes. \textbf{Height} matters least: results are nearly flat across
+ordinary heights (men about 168--180~cm or 66--71~in, women about 155--168~cm or
+61--66~in), and the main effect is a
+penalty for being very tall. The heatmap (Fig.~\ref{fig:heat}) shows that the best
+combinations are men at 170--174~cm (67--69~in) and 80--84~kg (176--187~lb), with an average percentile of 57.9,
+and women at 165--169~cm (65--67~in) and 65--69~kg (143--154~lb), with an average percentile of 55.3, along a diagonal band where athletes are heavy for their height, which is
+consistent with a muscular build. A few small groups at the extremes, such as men at
+41~kg (90~lb), score unexpectedly well and most likely reflect unit-entry errors.
+\begin{table}[t]
+\caption{Best and Worst Groups by Measure (Overall Percentile)}
+\label{tab:rq1}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{llllr}
+\toprule
+Sex & Measure & Best (avg. pct.) & Worst (avg. pct.) & Gap (pts) \\
+\midrule
+Men   & Age    & 21 yr (62.0)           & 54 yr (24.9)               & 37.1 \\
+      & Height & 173 cm, 68 in (52.0)   & 203 cm, 80 in (31.4)    & 20.6 \\
+      & Weight & 88 kg, 195 lb (54.2)   & 127 kg, 280 lb (21.9)   & 32.3 \\
+Women & Age    & 28 yr (56.0)           & 54 yr (28.6)               & 27.4 \\
+      & Height & 160 cm, 63 in (51.2)   & 183 cm, 72 in (42.6)    & 8.5 \\
+      & Weight & 66 kg, 145 lb (52.9)   & 91 kg, 200 lb (25.9)    & 27.0 \\
+\bottomrule
+\end{tabular}
+\end{table}
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.85\textwidth]{figures/rq2_profiles_by_type.png}
+\caption{Average workout percentile by age, height, and weight for each workout type
+(top: men; bottom: women; groups of 200+ athletes).}
+\label{fig:rq2}
+\end{figure*}
+
+\subsection{RQ2: Body Type by Workout Type}
+
+The best body type changes little between workout types (Fig.~\ref{fig:rq2},
+Table~\ref{tab:rq2}). Age slopes are nearly identical across types (about $-1.1$ points per
+year for men and $-0.7$ for women), and the age curves overlap. The one consistent
+difference is weight: on conditioning workouts the best weight is about 5--6~kg (10--15~lb) lighter
+(men 82~kg or 180~lb vs.\ 88~kg or 195~lb; women 61~kg or 135~lb vs.\ 66~kg or 145~lb), and heavier athletes lose the most ground. The
+weight slope is negative only for conditioning ($-0.31$ and $-1.33$ points per 5~kg). At a
+fixed weight, every extra 5~cm (2~in) of height lowers the percentile on every workout type, the
+same heavy-for-height pattern seen in RQ1. The gymnastics group shows the largest weight
+benefit, the opposite of expectations; it contains two one-rep-max lifts (18.2a and 23.2B,
+in which athletes lift the heaviest weight they can for a single repetition) that the model
+mislabeled, so the heavy lifting and gymnastics groups are hard to separate.
+
+\begin{table}[t]
+\caption{Regression Slopes by Workout Type (Percentile Points)}
+\label{tab:rq2}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{llrrr}
+\toprule
+Sex & Change per & Heavy lifting & Gymnastics & Conditioning \\
+\midrule
+Men   & 1 year & $-1.06$ & $-1.10$ & $-1.10$ \\
+      & 5 cm (2 in)   & $-2.08$ & $-2.11$ & $-1.93$ \\
+      & 5 kg (11 lb)  & $0.80$  & $1.54$  & $-0.31$ \\
+Women & 1 year & $-0.68$ & $-0.70$ & $-0.69$ \\
+      & 5 cm (2 in)   & $-0.92$ & $-0.82$ & $-0.65$ \\
+      & 5 kg (11 lb)  & $0.10$  & $0.97$  & $-1.33$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+\subsection{RQ3: How Much Body Type Explains}
+
+On the held-out 2025--2026 data, the model explained 12.6\% of the variance in overall
+percentile for men and 6.3\% for women (Table~\ref{tab:rq3}). Its typical error was 21.5
+and 22.6 points, only 1.9 and 0.9 points better than the mean baseline. Fig.~\ref{fig:rq3}
+shows why: predictions stay in a narrow band (about 20--65) while actual percentiles span
+0--100, so athletes who finished near the bottom and near the top receive similar
+predictions.
+
+\begin{table}[t]
+\caption{Held-Out Performance on 2025--2026}
+\label{tab:rq3}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lrrrrr}
+\toprule
+Sex & $n$ & $R^2$ & MAE (pts) & Baseline MAE & Gain (pts) \\
+\midrule
+Men   & 85,155 & 0.126 & 21.53 & 23.39 & 1.86 \\
+Women & 36,757 & 0.063 & 22.59 & 23.48 & 0.89 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/rq3_predicted_vs_actual.png}
+\caption{Predicted vs.\ actual overall percentile on 2025--2026. The dashed line marks
+perfect prediction.}
+\label{fig:rq3}
+\end{figure}
+
+\section{Conclusion}
+
+Using 845,362 athlete-years from ten CrossFit Opens, this project found that the best
+results come from men aged 21--24 at about 88~kg (195~lb) and women aged 26--29 at about
+66~kg (145~lb), with
+height mattering mainly as a penalty for being very tall. Age and weight each separate the
+best and worst groups by 27--37 percentile points. The best weight is about 5--6~kg (10--15~lb) lighter on
+conditioning-focused workouts, while the age effect is nearly the same for every workout type.
+Yet age, height, and weight together explain only 6--13\% of the variation in later years:
+they shape the averages, but other factors, such as training, skill, and experience, likely
+account for most differences between individual athletes.
+
+The results have limitations. Height and weight are self-reported, and about 38\% of
+Rx athletes left them blank, so the sample favors those who report them; keeping only
+athletes who completed every workout Rx (about half of all entries) also limits the results
+to a fitter group than the full field; women fell from 44\%
+of the raw leaderboard to 29\% of the final data. Some extreme values are likely entry errors. The zero-shot labels agreed only loosely
+with my own ratings, so RQ2 differences are suggestive. The squared terms force each fitted
+curve to be symmetric around its peak, and the RQ2 slopes are straight-line summaries of
+curved relationships. Finally, all results are
+associations, not causes. Future work could fine-tune the classifier on hand-labeled
+workouts and add prior competition history to explain more of the variance.
+
+\section*{Use of Generative AI}
+
+Following the University of Michigan's generative AI guidance, I used Claude
+to help draft and debug the Python code, find and check sources, and draft the structure
+and text of this report. I ran all code, checked every reported number against my
+notebook outputs, verified every reference, and made the analysis decisions.
+
+\begin{thebibliography}{00}
+\bibitem{cf_leaderboard} CrossFit, ``How to read the CrossFit Games leaderboard.''
+[Online]. Available: \url{https://games.crossfit.com/article/how-read-crossfit-games-leaderboard}. Accessed: Dec. 9, 2026.
+\bibitem{halpin2025} M. Halpin, ``2025 CrossFit Open registrations down 32\%; lowest total
+since 2014,'' \emph{BarBend}, Mar. 4, 2025. [Online]. Available:
+\url{https://barbend.com/news/2025-crossfit-open-registrations-down-32-percent/}
+\bibitem{dhulst2024} G. D'Hulst \emph{et al.}, ``Physiological profiles of male and female
+CrossFit athletes,'' \emph{Int. J. Sports Physiol. Perform.}, vol. 19, no. 8,
+pp. 780--791, 2024, doi: 10.1123/ijspp.2023-0386.
+\bibitem{mangine2024} G. T. Mangine, E. K. Zeitz, J. D. Dexheimer, A. Hines, B. Lively, and
+B. M. Kliszczewicz, ``The influence of sex-division, experience, and pacing strategy on
+performance in the 2020 CrossFit\textregistered{} Open,'' \emph{Front. Sports Act. Living},
+vol. 6, Art. no. 1344036, 2024, doi: 10.3389/fspor.2024.1344036.
+\bibitem{mangine2023norms} G. T. Mangine, N. Grundlingh, and Y. Feito, ``Normative scores
+for CrossFit\textregistered{} Open workouts: 2011--2022,'' \emph{Sports}, vol. 11, no. 2,
+Art. no. 24, 2023, doi: 10.3390/sports11020024.
+\bibitem{mangine2023repeat} G. T. Mangine, N. Grundlingh, and Y. Feito, ``Differential
+improvements between men and women in repeated CrossFit\textregistered{} Open workouts,''
+\emph{PLOS ONE}, vol. 18, no. 11, Art. no. e0283910, 2023,
+doi: 10.1371/journal.pone.0283910.
+\bibitem{mangine2022} G. T. Mangine and J. M. McDougle, ``CrossFit\textregistered{} open
+performance is affected by the nature of past competition experiences,'' \emph{BMC Sports
+Sci. Med. Rehabil.}, vol. 14, Art. no. 46, 2022, doi: 10.1186/s13102-022-00434-0.
+\bibitem{myles} J. Myles, ``CrossFit Open analysis.'' [Online]. Available:
+\url{https://jabarimyles.github.io/crossfit_open_analysis.html}. Accessed: Dec. 9, 2026.
+\bibitem{cf_api} CrossFit, ``CrossFit Games Open leaderboard API.'' [Online]. Available:
+\url{https://c3po.crossfit.com/api/competitions/v2/competitions/open/2026/leaderboards}. Accessed: Dec. 9, 2026.
+\bibitem{cf_workouts} CrossFit, ``Open workouts.'' [Online]. Available:
+\url{https://games.crossfit.com/workouts/open}. Accessed: Dec. 9, 2026.
+\bibitem{hf_bart} Hugging Face, ``facebook/bart-large-mnli.'' [Online]. Available:
+\url{https://huggingface.co/facebook/bart-large-mnli}. Accessed: Dec. 9, 2026.
+\bibitem{lewis2020} M. Lewis \emph{et al.}, ``BART: Denoising sequence-to-sequence
+pre-training for natural language generation, translation, and comprehension,'' in
+\emph{Proc. 58th Annu. Meeting Assoc. Comput. Linguistics}, 2020, pp. 7871--7880,
+doi: 10.18653/v1/2020.acl-main.703.
+\bibitem{yin2019} W. Yin, J. Hay, and D. Roth, ``Benchmarking zero-shot text
+classification: Datasets, evaluation and entailment approach,'' in \emph{Proc. EMNLP-IJCNLP},
+2019, pp. 3914--3923, doi: 10.18653/v1/D19-1404.
+\bibitem{wolf2020} T. Wolf \emph{et al.}, ``Transformers: State-of-the-art natural language
+processing,'' in \emph{Proc. EMNLP: System Demonstrations}, 2020, pp. 38--45,
+doi: 10.18653/v1/2020.emnlp-demos.6.
+\bibitem{pedregosa2011} F. Pedregosa \emph{et al.}, ``Scikit-learn: Machine learning in
+Python,'' \emph{J. Mach. Learn. Res.}, vol. 12, pp. 2825--2830, 2011.
+\end{thebibliography}
+
+\end{document}
